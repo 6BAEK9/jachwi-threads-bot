@@ -80,10 +80,36 @@ def card2(c, path):
     im.save(path)
 
 
+def card_tip(c, path):
+    """일반 글용 팁 카드 1장 (광고 문구 없음)."""
+    im = Image.new("RGB", (W, H), BG); d = ImageDraw.Draw(im)
+    header(d, "자취 팁")
+    f = F("ExtraBold", 80)
+    y = 260
+    for ln in wrap(d, c["title"], f, W - 160):
+        d.text((80, y), ln, font=f, fill=INK); y += 106
+    y += 30
+    d.rectangle((80, y, 200, y + 10), fill=ACCENT)
+    y += 70
+    for i, it in enumerate(c["items"], 1):
+        d.rounded_rectangle((80, y, W - 80, y + 120), 28, fill=CARD)
+        d.ellipse((112, y + 35, 162, y + 85), fill=GREEN)
+        d.text((137, y + 60), str(i), font=F("Bold", 30), fill="#FFFFFF", anchor="mm")
+        d.text((192, y + 60), it, font=F("Bold", 42), fill=INK, anchor="lm")
+        y += 145
+    if c.get("note"):
+        d.text((80, y + 20), c["note"], font=F("Medium", 38), fill=GREEN)
+    d.text((W - 80, H - 110), "자취연구소", font=F("Bold", 28), fill=MUTED, anchor="ra")
+    im.save(path)
+
+
 def main():
     specs = json.load(open(os.path.join(HERE, "cards.json"), encoding="utf-8"))
     os.makedirs(os.path.join(HERE, "cards"), exist_ok=True)
     for c in specs:
+        if c.get("kind") == "tip":
+            p = os.path.join(HERE, "cards", f"{c['id']}.png"); card_tip(c, p)
+            print("만듦:", os.path.relpath(p, HERE)); continue
         a = os.path.join(HERE, "cards", f"{c['id']}_1.png"); b = os.path.join(HERE, "cards", f"{c['id']}_2.png")
         card1(c, a); card2(c, b)
         print("만듦:", os.path.relpath(a, HERE), os.path.relpath(b, HERE))
