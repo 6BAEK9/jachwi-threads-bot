@@ -176,31 +176,43 @@ def post_comment(r):
 
 def cmd_publish(rows):
     now = dt.datetime.now(KST)
+    failed = 0
     for r in rows:
+        try:
+            _publish_one(r, rows, now)
+        except RuntimeError as e:
+            failed += 1
+            print(f"실패 {r['date']} {r['time']} {r['match_key'][:20]}: {e}")
+    if failed:
+        sys.exit(f"{failed}개 글 게시 실패 (다음 실행 때 다시 시도)")
+
+
+def _publish_one(r, rows, now):
+    if True:
         if r["status"] != "예약" or not due(r, now):
-            continue
+            return
         if now - sched(r) > dt.timedelta(hours=6):
             # 봇이 늦게 켜졌을 때 밀린 글을 한꺼번에 올리지 않도록 (스팸 방지)
             print(f"지남 {r['date']} {r['match_key'][:20]}: 예정 시각에서 6시간 넘게 지나 건너뜀. 날짜를 바꾸고 상태를 '예약'으로 돌리면 다시 게시")
             r["status"] = "지남"
-            continue
+            return
         if r["type"] == "총정리":
             cmd_insights(rows, quiet=True)
             if not fill_ranking(r, rows):
-                continue
+                return
         bad = problems(r)
         if bad == ["첫 댓글에 파트너스 링크가 아직 없음"]:
             print(f"대기 {r['date']} {r['match_key'][:20]}: 파트너스 링크를 넣으면 다음 실행 때 게시")
-            continue
+            return
         if bad:
             print(f"멈춤 {r['date']} {r['match_key'][:20]}: {', '.join(bad)}")
             r["status"] = "확인 필요"
-            continue
+            return
         imgs = [image_url(u.strip()) for u in r["image_urls"].split("|") if u.strip()]
         if r["type"] == "상품" and not imgs:
             print(f"멈춤 {r['date']}: 상품 글에 카드 이미지가 없음")
             r["status"] = "확인 필요"
-            continue
+            return
         if len(imgs) == 0:
             pid = create_and_publish(media_type="TEXT", text=r["text"], topic_tag=r["topic_tag"])
         elif len(imgs) == 1:
@@ -213,14 +225,21 @@ def cmd_publish(rows):
                 wait_ready(k)
             pid = create_and_publish(media_type="CAROUSEL", children=",".join(kids), text=r["text"],
                                      topic_tag=r["topic_tag"])
-        r["post_id"] = pid
-        r["permalink"] = call("GET", pid, fields="permalink").get("permalink", "")
-        r["status"] = "게시됨"
-        print(f"게시: {r['date']} {r['match_key'][:30]}")
+        # 게시되자마자 기록부터 남긴다 (중복 게시 방지)
+        r["post_id"], r["status"] = pid, "게시됨"
         save(rows)
-        if r["type"] == "상품" and not r["comment_id"]:
-            post_comment(r)
+        print(f"게시: {r['date']} {r['match_key'][:30]}")
+        try:
+            r["permalink"] = call("GET", pid, fields="permalink").get("permalink", "")
             save(rows)
+        except RuntimeError as e:
+            print(f"  permalink 조회 실패 (게시는 됨): {e}")
+        if r["type"] == "상품" and not r["comment_id"]:
+            try:
+                post_comment(r)
+                save(rows)
+            except RuntimeError as e:
+                print(f"  첫 댓글 실패, 다음 실행 때 다시 시도: {e}")
 
 
 def norm(s):
