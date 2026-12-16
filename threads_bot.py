@@ -30,7 +30,7 @@ import urllib.request
 API = "https://graph.threads.com/v1.0"
 KST = dt.timezone(dt.timedelta(hours=9))
 CSV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posts.csv")
-AD_LINE = "(광고) 이 글은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다."
+AD_LINE = "이 글은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다."
 FIELDS = ["date", "time", "type", "short", "match_key", "text", "first_comment", "topic_tag", "image_urls",
           "status", "post_id", "permalink", "comment_id", "views", "likes", "replies", "reposts",
           "insights_at"]
