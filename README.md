@@ -56,3 +56,11 @@ curl "https://graph.threads.net/refresh_access_token?grant_type=th_refresh_token
 - `posts.csv` 게시 일정과 기록. 상태: `예약` · `게시됨` · `지남` · `확인 필요`
 - `cards.json` + `make_cards.py` 카드 이미지 생성기 (`pip install pillow` 후 실행). 상품 사진 대신 텍스트 카드를 써서 저작권 문제 없음
 - `fonts/` Pretendard 글꼴 (SIL Open Font License)
+
+## 댓글 답장 (직접 골라서 다는 방식)
+
+1. 매일 19:00 봇이 최근 14일 내 내 글에 달린 새 댓글을 `replies.csv`에 모읍니다 (상태: 새 댓글). 숨긴 댓글과 내 댓글은 빼고 모읍니다.
+2. Claude가 댓글마다 답장 후보 2~3개를 `options` 열에 적고 상태를 `후보 작성`으로 바꾼 뒤 보여 줍니다.
+3. 고르거나 고친 답장을 `answer`에 넣고 상태를 `승인`으로 바꾸면, 다음 게시 시간대에 봇이 그 댓글에 답장을 답니다 (상태: 답장함).
+   - 답장하지 않을 댓글은 `건너뜀`으로 두면 됩니다.
+   - 답장에 링크나 [ ] 빈칸이 있거나 500자를 넘으면 올리지 않고 `확인 필요`로 바꿉니다.

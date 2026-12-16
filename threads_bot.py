@@ -6,11 +6,13 @@
   publish     : posts.csv 에서 '예약' 상태이고 시간이 된 글을 게시한다 (카드 이미지 캐러셀 + 첫 댓글)
                 총정리 글의 {ranking} 은 그 주 상품 글의 조회수·댓글 수로 자동 채운다
   insights    : 게시된 글의 조회수·좋아요·댓글·리포스트를 posts.csv 에 기록한다
+  replies     : 최근 14일 내 내 글에 달린 새 댓글을 replies.csv 에 모은다 (답장 후보는 Claude가 채움)
+  answer      : replies.csv 에서 '승인' 상태인 답장만 그 댓글에 단다
   run         : publish → autocomment → insights 순서로 모두 실행
   check       : posts.csv 규칙 검사만 (API 호출 없음)
   shift 날짜  : 아직 안 올린 글 전체를 그 날짜부터 시작하도록 민다 (예: shift 2026-12-18)
 
-하지 않는 일: 다른 사람 글에 댓글, 팔로우/좋아요 자동화, 같은 글 반복 게시.
+하지 않는 일: 다른 사람 글에 댓글, 승인 안 된 답장, 팔로우/좋아요 자동화, 같은 글 반복 게시.
 환경변수: THREADS_ACCESS_TOKEN (필수), THREADS_USER_ID (선택, 없으면 me)
 표준 라이브러리만 사용합니다.
 """
@@ -32,6 +34,9 @@ AD_LINE = "(광고) 이 글은 쿠팡 파트너스 활동의 일환으로, 이�
 FIELDS = ["date", "time", "type", "short", "match_key", "text", "first_comment", "topic_tag", "image_urls",
           "status", "post_id", "permalink", "comment_id", "views", "likes", "replies", "reposts",
           "insights_at"]
+REPLIES_PATH = os.path.join(os.path.dirname(CSV_PATH), "replies.csv")
+REPLY_FIELDS = ["reply_id", "post_id", "post_short", "username", "text", "timestamp", "status",
+                "options", "answer", "answer_id"]
 LINK_RE = re.compile(r"https?://|www\.|coupa\.ng|link\.coupang", re.I)
 PLACEHOLDER_RE = re.compile(r"\[[^\]]*\]")
 
@@ -296,6 +301,95 @@ def cmd_insights(rows, quiet=False):
         print("인사이트 기록 완료")
 
 
+# ---------------- 댓글 답장 (사람이 고른 답장만 게시) ----------------
+# replies.csv status: 새 댓글 → 후보 작성(Claude가 options 채움) → 승인(answer 확정) → 답장함 / 건너뜀
+
+def load_replies():
+    if not os.path.exists(REPLIES_PATH):
+        return []
+    with open(REPLIES_PATH, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        for k in REPLY_FIELDS:
+            r.setdefault(k, "")
+    return rows
+
+
+def save_replies(reps):
+    tmp = REPLIES_PATH + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=REPLY_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(reps)
+    os.replace(tmp, REPLIES_PATH)
+
+
+def cmd_replies(rows, days=14):
+    reps = load_replies()
+    seen = {x["reply_id"] for x in reps}
+    mine = {x["answer_id"] for x in reps if x["answer_id"]}
+    me = call("GET", uid(), fields="username").get("username", "")
+    today = dt.datetime.now(KST).date()
+    added = 0
+    for r in rows:
+        if not r["post_id"] or (today - dt.date.fromisoformat(r["date"])).days > days:
+            continue
+        try:
+            data = call("GET", f"{r['post_id']}/conversation",
+                        fields="id,text,username,timestamp,hide_status", reverse="false")
+        except RuntimeError as e:
+            print(f"댓글 조회 실패 {r['date']}: {e}")
+            continue
+        for c in data.get("data", []):
+            if (c["id"] in seen or c["id"] in mine or c["id"] == r["comment_id"]
+                    or c.get("username") == me or c.get("hide_status") not in (None, "NOT_HUSHED", "UNHUSHED")):
+                continue
+            reps.append({"reply_id": c["id"], "post_id": r["post_id"],
+                         "post_short": r["short"] or r["text"].splitlines()[0][:30],
+                         "username": c.get("username", ""), "text": c.get("text", ""),
+                         "timestamp": c.get("timestamp", ""), "status": "새 댓글"})
+            seen.add(c["id"])
+            added += 1
+    save_replies(reps)
+    print(f"새 댓글 {added}개")
+
+
+def answer_problems(a):
+    bad = []
+    if not a.strip():
+        bad.append("답장 비어 있음")
+    if len(a) > 500:
+        bad.append(f"{len(a)}자 (500자 초과)")
+    if LINK_RE.search(a):
+        bad.append("답장에 링크")
+    if PLACEHOLDER_RE.search(a):
+        bad.append("[ ] 빈칸")
+    return bad
+
+
+def cmd_answer():
+    reps = load_replies()
+    failed = 0
+    for x in reps:
+        if x["status"] != "승인" or x["answer_id"]:
+            continue
+        bad = answer_problems(x["answer"])
+        if bad:
+            x["status"] = "확인 필요"
+            print(f"답장 보류 @{x['username']}: {', '.join(bad)}")
+            continue
+        try:
+            x["answer_id"] = create_and_publish(media_type="TEXT", text=x["answer"], reply_to_id=x["reply_id"])
+            x["status"] = "답장함"
+            print(f"답장 완료 @{x['username']}")
+        except RuntimeError as e:
+            failed += 1
+            print(f"답장 실패 @{x['username']}: {e}")
+        save_replies(reps)
+    if failed:
+        sys.exit(f"{failed}개 답장 실패 (다음 실행 때 다시 시도)")
+
+
 def cmd_check(rows):
     ok = True
     for r in rows:
@@ -332,6 +426,10 @@ def main():
         return cmd_shift(rows, sys.argv[2])
     if cmd == "check":
         return cmd_check(rows)
+    if cmd == "replies":
+        return cmd_replies(rows)
+    if cmd == "answer":
+        return cmd_answer()
     if cmd in ("publish", "run"):
         cmd_publish(rows)
     if cmd in ("autocomment", "run"):
